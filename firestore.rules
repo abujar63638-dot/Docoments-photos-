@@ -1,0 +1,172 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable hardened helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('mobileNumber' in data) || (data.mobileNumber is string && data.mobileNumber.size() >= 7 && data.mobileNumber.size() <= 20)) &&
+             data.language is string && data.language in ['HINGLISH', 'ENGLISH', 'HINDI'] &&
+             data.kdfSaltBase64 is string && data.kdfSaltBase64.size() >= 16 && data.kdfSaltBase64.size() <= 64 &&
+             data.wrappedDekByMaster is string && data.wrappedDekByMaster.size() >= 24 && data.wrappedDekByMaster.size() <= 256 &&
+             data.wrappedDekByRecovery is string && data.wrappedDekByRecovery.size() >= 24 && data.wrappedDekByRecovery.size() <= 256 &&
+             (!('pinSaltBase64' in data) || (data.pinSaltBase64 is string && data.pinSaltBase64.size() >= 16 && data.pinSaltBase64.size() <= 64)) &&
+             (!('wrappedDekByPin' in data) || (data.wrappedDekByPin is string && data.wrappedDekByPin.size() >= 24 && data.wrappedDekByPin.size() <= 256)) &&
+             data.dpdpConsentAccepted is bool && data.dpdpConsentAccepted == true &&
+             data.biometricEnabled is bool &&
+             data.planTier is string && data.planTier in ['FREE', 'PRO', 'FAMILY'];
+    }
+
+    function isValidPasswordEntry(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.category is string && data.category in ['EMAIL', 'INSTAGRAM', 'FACEBOOK', 'OTHER'] &&
+             data.encryptedPayload is string && data.encryptedPayload.size() >= 16 && data.encryptedPayload.size() <= 16384 &&
+             data.ivBase64 is string && data.ivBase64.size() >= 12 && data.ivBase64.size() <= 32;
+    }
+
+    function isValidDocumentEntry(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.category is string && data.category in ['AADHAAR', 'PAN', 'PROPERTY', 'OTHER'] &&
+             data.encryptedMetadata is string && data.encryptedMetadata.size() >= 16 && data.encryptedMetadata.size() <= 8192 &&
+             data.metadataIvBase64 is string && data.metadataIvBase64.size() >= 12 && data.metadataIvBase64.size() <= 32 &&
+             data.encryptedImageBase64 is string && data.encryptedImageBase64.size() >= 16 && data.encryptedImageBase64.size() <= 750000 &&
+             data.imageIvBase64 is string && data.imageIvBase64.size() >= 12 && data.imageIvBase64.size() <= 32 &&
+             (!('expiryEpochMillis' in data) || (data.expiryEpochMillis is int && data.expiryEpochMillis > 0));
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'language', 'kdfSaltBase64',
+                         'wrappedDekByMaster', 'wrappedDekByRecovery',
+                         'dpdpConsentAccepted', 'biometricEnabled', 'planTier',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'mobileNumber', 'language',
+                         'kdfSaltBase64', 'wrappedDekByMaster', 'wrappedDekByRecovery',
+                         'pinSaltBase64', 'wrappedDekByPin',
+                         'dpdpConsentAccepted', 'biometricEnabled', 'planTier',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isSignedIn() &&
+                       isValidUserProfile(incoming(), userId) &&
+                       isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       (
+                         // Action: Update profile settings / preferences
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'displayName', 'mobileNumber', 'language', 'biometricEnabled', 'updatedAt'
+                         ]) ||
+                         // Action: Rotate master password / PIN / recovery key wrapped DEKs
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'kdfSaltBase64', 'wrappedDekByMaster', 'wrappedDekByRecovery',
+                           'pinSaltBase64', 'wrappedDekByPin', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /password_entries/{entryId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(entryId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(entryId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'category', 'encryptedPayload', 'ivBase64', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'category', 'encryptedPayload', 'ivBase64', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidPasswordEntry(incoming(), userId);
+
+        allow update: if isSignedIn() &&
+                         isValidPasswordEntry(incoming(), userId) &&
+                         isOwner(userId) &&
+                         isValidId(entryId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'category', 'encryptedPayload', 'ivBase64', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(entryId);
+      }
+
+      match /document_entries/{docId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(docId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(docId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'category', 'encryptedMetadata', 'metadataIvBase64',
+                           'encryptedImageBase64', 'imageIvBase64', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'category', 'encryptedMetadata', 'metadataIvBase64',
+                           'encryptedImageBase64', 'imageIvBase64', 'expiryEpochMillis',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidDocumentEntry(incoming(), userId);
+
+        allow update: if isSignedIn() &&
+                         isValidDocumentEntry(incoming(), userId) &&
+                         isOwner(userId) &&
+                         isValidId(docId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'category', 'encryptedMetadata', 'metadataIvBase64',
+                           'encryptedImageBase64', 'imageIvBase64', 'expiryEpochMillis', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(docId);
+      }
+    }
+  }
+}

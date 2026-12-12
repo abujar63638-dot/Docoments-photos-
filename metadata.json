@@ -1,0 +1,6 @@
+{
+  "name": "Documents Privacy",
+  "description": "AES-256 encrypted personal vault for passwords and document photos with biometric/PIN lock and Hinglish/English support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

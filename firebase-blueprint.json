@@ -1,0 +1,92 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User vault configuration, DPDP consent, and client-side wrapped AES-256 key material.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the vault owner." },
+        "displayName": { "type": "string", "description": "User display name (1-80 chars)." },
+        "mobileNumber": { "type": "string", "description": "Optional mobile number (7-20 chars)." },
+        "language": { "type": "string", "enum": ["HINGLISH", "ENGLISH", "HINDI"], "description": "Preferred UI language." },
+        "kdfSaltBase64": { "type": "string", "description": "PBKDF2 salt for master password." },
+        "wrappedDekByMaster": { "type": "string", "description": "AES-256-GCM wrapped vault DEK using master password KEK." },
+        "wrappedDekByRecovery": { "type": "string", "description": "AES-256-GCM wrapped vault DEK using recovery key KEK." },
+        "pinSaltBase64": { "type": "string", "description": "Optional PBKDF2 salt for 4-6 digit app lock PIN." },
+        "wrappedDekByPin": { "type": "string", "description": "Optional AES-256-GCM wrapped vault DEK using PIN KEK." },
+        "dpdpConsentAccepted": { "type": "boolean", "description": "Explicit DPDP Act data processing consent." },
+        "biometricEnabled": { "type": "boolean", "description": "Whether fingerprint/face unlock is enabled." },
+        "planTier": { "type": "string", "enum": ["FREE", "PRO", "FAMILY"], "description": "Subscription tier." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "language",
+        "kdfSaltBase64",
+        "wrappedDekByMaster",
+        "wrappedDekByRecovery",
+        "dpdpConsentAccepted",
+        "biometricEnabled",
+        "planTier",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EncryptedPasswordEntry": {
+      "title": "EncryptedPasswordEntry",
+      "description": "AES-256-GCM encrypted password vault item.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "category": { "type": "string", "enum": ["EMAIL", "INSTAGRAM", "FACEBOOK", "OTHER"], "description": "Account category." },
+        "encryptedPayload": { "type": "string", "description": "Base64 AES-256-GCM ciphertext of title, username, password, note." },
+        "ivBase64": { "type": "string", "description": "Base64 12-byte GCM initialization vector." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "category", "encryptedPayload", "ivBase64", "createdAt", "updatedAt"]
+    },
+    "EncryptedDocumentEntry": {
+      "title": "EncryptedDocumentEntry",
+      "description": "AES-256-GCM encrypted document photo and metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "category": { "type": "string", "enum": ["AADHAAR", "PAN", "PROPERTY", "OTHER"], "description": "Document category." },
+        "encryptedMetadata": { "type": "string", "description": "Base64 AES-256-GCM ciphertext of title, docNumber, note." },
+        "metadataIvBase64": { "type": "string", "description": "Base64 12-byte GCM IV for metadata." },
+        "encryptedImageBase64": { "type": "string", "description": "Base64 AES-256-GCM ciphertext of compressed JPEG photo." },
+        "imageIvBase64": { "type": "string", "description": "Base64 12-byte GCM IV for image." },
+        "expiryEpochMillis": { "type": "integer", "description": "Optional document expiry date in epoch milliseconds." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "userId",
+        "category",
+        "encryptedMetadata",
+        "metadataIvBase64",
+        "encryptedImageBase64",
+        "imageIvBase64",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Stores each user's vault profile, wrapped DEK keys, and preferences."
+    },
+    "/users/{userId}/password_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/EncryptedPasswordEntry" },
+      "description": "Stores client-side AES-256 encrypted password entries for the user."
+    },
+    "/users/{userId}/document_entries/{docId}": {
+      "schema": { "$ref": "#/entities/EncryptedDocumentEntry" },
+      "description": "Stores client-side AES-256 encrypted document photos and metadata for the user."
+    }
+  }
+}
